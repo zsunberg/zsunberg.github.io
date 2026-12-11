@@ -3,6 +3,9 @@
 %% ModernCV themes
 \moderncvstyle{banking}
 \moderncvcolor{black}
+\colorlet{firstnamecolor}{lastnamecolor}
+% put the space between first and last name at the name font size (default tie is set at 10pt)
+\renewcommand*{\lastnamestyle}[1]{\unskip{\namefont\textcolor{lastnamecolor}{\ #1}}}
 \renewcommand{\familydefault}{\sfdefault}
 \nopagenumbers{}
 
@@ -32,33 +35,50 @@
 \usepackage{comment}
 \usepackage{nameref}
 \usepackage{totcount}
+\usepackage{needspace}
 
 % \includecomment{references}
 \excludecomment{references}
-\includecomment{funding}
-% \excludecomment{funding}
+% Funding section is off by default. To build with it:
+%   latexmk -pdf -usepretex='\def\withfunding{}' cv.tex
+\ifdefined\withfunding\includecomment{funding}\else\excludecomment{funding}\fi
 % \includecomment{declined}
 \excludecomment{declined}
 \includecomment{submitted}
 % \excludecomment{submitted}
 
-% For submitted items inside lists, use a boolean toggle instead of comment environment
-\newif\ifshowsubmitted
-\showsubmittedtrue  % set to \showsubmittedfalse to hide submitted publications
-
 \pagestyle{fancy}
 \fancyhf{}
 \renewcommand{\headrulewidth}{0pt}
-\rfoot{Zachary Sunberg \textbar{} Curriculum Vitae (\thepage/\pageref{LastPage})}
+\makeatletter
+\newcommand{\shortdate}{\number\month/\number\day/\two@digits{\number\numexpr\year-2000\relax}}
+\makeatother
+
+% keeptogether: measure the contents and start a new page beforehand if they
+% will not fit in the space remaining. Unlike a bare minipage, it cannot
+% silently overflow the bottom margin.
+\newsavebox{\ktbox}
+\newenvironment{keeptogether}
+  {\par\begin{lrbox}{\ktbox}\begin{minipage}{\linewidth}}
+  {\end{minipage}\end{lrbox}%
+   \Needspace*{\dimexpr\ht\ktbox+\dp\ktbox\relax}%
+   \noindent\usebox{\ktbox}\par\addvspace{\baselineskip}}
+\rfoot{\thepage/\pageref{LastPage}}
+\lfoot{Zachary Sunberg \textbar{} Curriculum Vitae \textbar{} Revised \shortdate{}}
 
 \addtolength{\textheight}{0.2in}
 
 \usepackage[style=numeric,maxbibnames=20,maxcitenames=20,defernumbers=true,sorting=none]{biblatex}
 % \addbibresource[location=remote]{https://www.cu-adcl.org/bibliography/our-pubs.bib}
 % \addbibresource[location=remote]{https://www.cu-adcl.org/bibliography/our-pubs.bib}
-\addbibresource[location=remote]{https://raw.githubusercontent.com/CU-ADCL/CU-ADCL.github.io/main/bibliography/our-pubs.bib}
-\addbibresource{local.bib}
+\IfFileExists{/home/zsunberg/dev/CU-ADCL.github.io/bibliography/our-pubs.bib}
+  {\addbibresource{/home/zsunberg/dev/CU-ADCL.github.io/bibliography/our-pubs.bib}}
+  {\addbibresource[location=remote]{https://raw.githubusercontent.com/CU-ADCL/CU-ADCL.github.io/main/bibliography/our-pubs.bib}}
 % \addbibresource[location=remote]{https://www.cu-adcl.org/bibliography/unsubmitted.bib}
+
+% Force "In:" to always be capitalized (biblatex lowercases it after a title
+% ending in an all-caps acronym, e.g. "...using POMDP").
+\DefineBibliographyStrings{english}{in={In}}
 
 \DeclareSourcemap{
   \maps[datatype=bibtex]{
@@ -73,12 +93,22 @@
   }
 }
 
-% Bold my name
+% Bold my name; mark advisees with a role superscript on the family name.
 % https://tex.stackexchange.com/questions/73136/make-specific-author-bold-using-biblatex?noredirect=1&lq=1
-\renewcommand*{\mkbibnamegiven}[1]{%
-\ifitemannotation{zach} {\textbf{#1}} {\ifitemannotation{student} {\textbf{#1}} {#1}}}
-\renewcommand*{\mkbibnamefamily}[1]{%
-\ifitemannotation{zach} {\textbf{#1}} {\ifitemannotation{student} {\textbf{#1}} {#1}}}
+\newcommand{\rolemark}{%
+  \ifitemannotation{phd}{\textsuperscript{$\dagger$}}{%
+  \ifitemannotation{ms}{\textsuperscript{$\ddagger$}}{%
+  \ifitemannotation{ugrad}{\textsuperscript{$\S$}}{%
+  \ifitemannotation{postdoc}{\textsuperscript{$\P$}}{}}}}}
+\newcommand{\boldifmine}[1]{%
+  \ifitemannotation{zach}{\textbf{#1}}{%
+  \ifitemannotation{student}{\textbf{#1}}{%
+  \ifitemannotation{phd}{\textbf{#1}}{%
+  \ifitemannotation{ms}{\textbf{#1}}{%
+  \ifitemannotation{ugrad}{\textbf{#1}}{%
+  \ifitemannotation{postdoc}{\textbf{#1}}{#1}}}}}}}
+\renewcommand*{\mkbibnamegiven}[1]{\boldifmine{#1}}
+\renewcommand*{\mkbibnamefamily}[1]{\boldifmine{#1}\rolemark}
 
 \DeclareFieldFormat{url}{\mkbibacro{URL}\addcolon\space\href{#1}{\faLink}}
 \AtEveryBibitem{
@@ -103,12 +133,37 @@
 
 \newcommand{\mycite}[1]{[\ref{#1}]}
 
-\newcommand{\mycventry}[4]{
+% \mycventry{dates}{name}{second line}{description}
+% Laid out by hand rather than with \cventry: \cventry puts the name/date row and
+% the second line in one tabular*, so a long second line widens the left column and
+% shoves the date off the right margin. Here only the name/date row is a tabular*,
+% and the second line is an ordinary paragraph that wraps at \maincolumnwidth.
+% Each line is its own paragraph, so \nopagebreak (a 10000 vertical penalty) is
+% needed between them: `samepage` only raises penalties *within* a paragraph and
+% would happily split the entry across a page.
+\newcommand{\mycventry}[4]{%
+    \begingroup
+        \setlength{\parskip}{0pt}\setlength{\parindent}{0pt}%
+        \begin{tabular*}{\maincolumnwidth}{@{}l@{\extracolsep{\fill}}r@{}}%
+            {\bfseries #2} & {\hspace{0.75em}[#1]}\\%
+        \end{tabular*}%
+        \if\relax\detokenize{#3}\relax\else\par\nopagebreak{\itshape #3}\fi%
+        \if\relax\detokenize{#4}\relax\else\par\nopagebreak{\small #4}\fi%
+        \par
+    \endgroup
+    \addvspace{.25em}\vspace{2pt}%
+}
+
+\newcounter{gnum}
+\renewcommand{\thegnum}{G\arabic{gnum}}
+% \grant{dates}{title}{sponsor}{details}
+\newcommand{\grant}[4]{%
+    \refstepcounter{gnum}%
     \begin{samepage}
-    % \cventry{}{#3}{#2}{\mdseries{\textit{#1}}}{}{#4}
-        \cventry{}{#3}{#2}{\mdseries{[#1]}}{}{#4}
+        \cventry{}{#3}{[\thegnum] #2}{\mdseries{\hspace{0.75em}[#1]}}{}{#4}
         \vspace{2pt}
-    \end{samepage}
+    \end{samepage}%
+    %
 }
 
 \newcommand{\mycvitem}[2]{
@@ -136,9 +191,11 @@
 
 \section{Academic Appointments}
 
-\mycventry{January 2020 -- Present}{Assistant Professor}{University of Colorado, Boulder, CO}{Ann and H.\ J.\ Smead Aerospace Engineering Sciences Department \\ Computer Science Department, by courtesy}
+\mycventry{January 2020 -- Present}{Assistant Professor}{University of Colorado, Boulder, CO}{\textbf{Ann and H.\ J.\ Smead Aerospace Engineering Sciences Department} \\ \textbf{Robotics Program}, faculty member, from 2023 \\ \textbf{Computer Science Department}, by courtesy, from 2025}
 
-\mycventry{October 2018 -- October 2019}{Postdoctoral Research Scholar}{University of California, Berkeley, CA}{Supervisor: Claire Tomlin, Hybrid Systems Laboratory}
+\mycventry{October 2018 -- October 2019}{Postdoctoral Research Scholar}{University of California, Berkeley, CA}{
+\textbf{Electrical Engineering and Computer Science Department} \\
+Supervisor: Claire Tomlin, Hybrid Systems Laboratory}
 
 \section{Education}
 
@@ -151,7 +208,7 @@
 \section{Industry Experience}
 
 \mycventry{Summer 2014}{Google, Inc.\mdseries{, Mountain View, CA}}{Software Engineering Intern}{
-Evaluated and optimized a NASA collision avoidance program for use with Google self-piloted air vehicles.
+Evaluated and optimized a NASA collision avoidance algorithm for use with Google self-piloted air vehicles.
 }
 
 \mycventry{Summer 2009}{Lockheed Martin Autonomous Systems\mdseries{, Littleton, CO}}{Engineering Intern}{
@@ -208,18 +265,20 @@ Helped in testing of autonomous SMSS all­terrain military transport vehicle nav
 \renewcommand{\thepnum}{X\arabic{pnum}}
 \newcommand{\inprep}[1]{\refstepcounter{pnum}\item[{[\thepnum]}] #1 \par}
 
-My name and the names of my students are indicated with bold font.
+My name and the names of my advisees are indicated with bold font and mark: PhD\textsuperscript{$\dagger$}, MS\textsuperscript{$\ddagger$}, Undergraduate\textsuperscript{$\S$}, postdoc\textsuperscript{$\P$}.
+An asterisk (*) indicates equal contribution.
+By convention, first author led implementation and the last (``senior'') author led advising.
 \vspace{1em}
 
 \subsection{Peer Reviewed Journal Articles}
 
 \begin{itemize}[labelwidth=1cm,leftmargin=1cm,itemsep=0.1em]
-\ifshowsubmitted
-\journal[Under Review]{dagan2026sensortasking}
-\journal[Under Review]{monell2026vtwin}
-\journal[In Revision]{kraske2026robustness}
-\journal[In Revision]{boyer2026explanation}
-\fi
+% \journal[In Revision]{ray2026multimodal}
+% \journal[In Revision]{lee2026scalable}
+% \journal[Under Review]{dagan2026sensortasking}
+% \journal[In Revision]{monell2026vtwin}
+% \journal[Under Review]{kraske2026robustness}
+\journal{boyer2026humanfactors}
 \journal{sharma2024investigation}
 \journal{ho2024samplingbased}
 \journal{lim2023optimality}
@@ -238,12 +297,12 @@ My name and the names of my students are indicated with bold font.
 Journal-equivalent conference publications have rigorous peer review of the entire article, an acceptance rate of approximately 30\% or less, and are recognized to be as important as journal papers in the field.
 
 \begin{itemize}[labelwidth=1cm,leftmargin=1cm,itemsep=0.1em]
-\ifshowsubmitted
-    \jc[Under Review]{ventura2026constraint}
-    \jc[Under Review]{gupta2026edgebundles}
-\fi
-    \jc[Accepted, Awaiting Publication]{krusniak2026decisions}
-    \jc[Accepted, Awaiting Publication]{laouar2026voi}
+    % \jc[Under Review]{ventura2026constraint}
+    % \jc[Under Review]{gupta2026edgebundles}
+    % \jc[Under Review]{ventura2026modeling}
+    \jc{becker2026simultaneous}
+    \jc{krusniak2026decisions}
+    \jc{laouar2026voi}
     \jc{ho2024recursivelyconstrained}
     \jc{ho2024sound}
     \jc{hong2024cieran}
@@ -258,9 +317,7 @@ Journal-equivalent conference publications have rigorous peer review of the enti
 Peer reviewed conference publications are selected based on peer review of the entire article, but are considered less rigorous and selective than journal-equivalent conference publications.
 
 \begin{enumerate}[labelwidth=1cm,leftmargin=1cm,itemsep=0.1em]
-\ifshowsubmitted
-\conf[Under Review]{gupta2026interception}
-\fi
+\conf{gupta2026beyond}
 \conf{lee2025raoblackwellized}
 \conf{moncton2024autonomous}
 \conf{laouar2024feasibility}
@@ -292,7 +349,7 @@ Peer reviewed conference publications are selected based on peer review of the e
 \opub{sunberg2013fuzzy}
 \end{itemize}
 
-\subsection{Extended Abstracts}
+\subsection{Extended Abstracts for Conferences}
 
 % These two publications were submitted as full papers to the AAMAS conference and were accepted as "extended abstracts", which meant they were in the top 40\% of submitted papers, however this is not considered an archival publication.
 
@@ -313,112 +370,10 @@ Peer reviewed conference publications are selected based on peer review of the e
 %     \inprep{\textbf{Tyler Becker} and \textbf{Zachary Sunberg}, ``Partially Observable Stochastic Games in Space Domain Awareness'', In preparation for submission to Advances in Space Research.} 
 % \end{itemize}
 
-\section{Open Source Software} \label{sec:software}
-
-\mycventry{2015 -- present}{POMDPs.jl}{\normalfont{\url{https://github.com/JuliaPOMDP/POMDPs.jl}}}{
-    Interface for defining continuous and discrete, fully and partially observable Markov decision processes along with a suite of state-of-the art solvers written in Julia and C++ \mycite{egorov2017pomdps}. 33 direct package contributors, 44 dependent packages, 650 GitHub stars, 430 monthly downloads according to \url{juliahub.com}.
-}
-
-\mycventry{2025 -- present}{satisfaculty}{\normalfont{\url{https://www.satisfaculty.com}}}{
-    Python package for optimizing teaching schedules using integer linear programming. Used to create Smead AES Fall 2026 schedule.
-}
-
-\mycventry{2020}{ProjectAssigner.jl}{\normalfont{\url{https://github.com/zsunberg/ProjectAssigner.jl}}}{
-    Software for optimally assigning student teams to projects based on preferences, friend groups, and skills~\mycite{sunberg2021fair}. Used to assign senior project groups in the AES department from 2020 to 2024.
-}
-
-\begin{funding}
-\section{Research Funding}
-
-% \small{
-% Funding sources are classified by my role:
-% \begin{itemize}[nosep]
-% \item ``PI'' (\$839k total awards; \$788k my share): I am the sole or lead principal investigator for the entire project;
-% \item ``CU PI'' (\$4.5m total awards; \$1.4m my share): I am the lead investigator at CU, but the overall PI is at another institution;
-% \item ``Co-I'' (\$8.3m total awards; \$1.2m my share) I am a co-investigator, but there is another ranking PI at CU.
-% \end{itemize}
-% The first amount listed is the total award amount; if applicable, the second amount is the share specifically for the ADCL.
-% }
-% \vspace{1em}
-
-\mycventry{2024 -- 2029}{PI: CAREER: Game-theoretic Online Planning in Partially Observable Domains}{National Science Foundation}{\$599,985}
-
-\mycventry{2024 -- 2028}{CU PI: DECODE AI: Deception and Counter-Deception in Artificial Intelligence}{Office of Naval Research}{\$4,150,000 (total award) \textbar{} \$1,014,000 (my share); PI: Matthew Hale, Georgia Tech, Co-Is: Ufuk Topku, UT Austin; Ruimeng Hu, UCSB}
-
-\mycventry{2023 -- 2024}{CU PI: Collaborative Research: Alternative Leaf Water use Strategies in Hot Environments}{National Science Foundation}{\$944,823 (total award) \textbar{} \$99,976 (my share), PI: Ben Blonder, UC Berkeley; (I did not participate in securing this grant, but was subcontracted to work on it later.)}
-
-\mycventry{2023 -- 2026}{PI: Human Centered Autonomy for Dynamic sUAS Target Search Operations}{NSF Center for Autonomous Air Mobility and Sensing (CAAMS) Sub-award}{\$287,000 (total award) \textbar{} \$152,000 (my share, approx.); Co-I: Nisar Ahmed, CU Boulder}
-
-\mycventry{2023 -- 2028}{Co-I: Multi-Phenomenological, Autonomous \ldots Decision Support}{Air Force Office of Scientific Research}{\$5,000,000 (total award, approx.) \textbar{} \$500,000 (my share, approx.), PI: Marcus Holtzinger, CU Boulder; 
-Co-Is: K. Terry Alfriend (TAMU), Scott Palo, Kyle DeMars (TAMU), John Junkins (TAMU), Karen Feigh (Georgia Tech) \textbar{} 
-Full title: Multi-Phenomenological, Autonomous, and Understandable SDA and XDA Decision Support}
-
-\mycventry{2022 -- 2027}{Co-I: IUCRC Phase I: Center for Autonomous Air Mobility and Sensing (CAAMS)}{National Science Foundation}{\$2,210,225 (total award) \textbar{} \$0 (my direct share - all funds shared for travel and administrative costs), PI: Eric Frew, CU Boulder;
-Co-Is: Nisar Ahmed, Morteza Lahijanian, and Sriram Sankaranarayanan, CU Boulder;
-This grant establishes the IUCRC; sub-awards funded through industry contributions are listed separately.}
-
-\mycventry{2022 -- 2025}{Co-I: Dispersed Autonomy for Marsupial Aerial Robot Teams}{National Science Foundation \textbar{} National Robotics Institute (Collaborative Research)}{\$1,045,429 (total award) \textbar{} \$300,000 (my share, approx.), PI: Eric Frew; Co-Is: Brian Argrow, Adam Houston (University of Nebraska, Lincoln)}
-
-\mycventry{2022-2023}{PI: HIPPO (Human-Informed Planning with Probabilistic Observations)}{NSF Center for Autonomous Air Mobility and Sensing (CAAMS) Sub-award}{\$68,000}
-
-\mycventry{2022-2024}{CU PI: SURP: Fast planning under uncertainty with operational and safety guarantees}{NASA Jet Propulsion Laboratory}{\$180,000 (total award) \textbar{} \$150,000 (my share), PI: Federico Rossi, JPL; Co-I: Morteza Lahijanian, CU Boulder}
-
-\mycventry{2021 -- 2023}{CU PI: Elektra: Naval Defensive Resource Allocation through POMDP Optimization}{Office of Naval Research (Subcontract of Johns Hopkins University Applied Physics Lab)}{\$169,805 \textbar{} Subcontract on larger award of unknown total amount}
-
-\mycventry{2021-2023}{Co-I: L3Harris Modern Analytics for Mission Applications (LMA2)}{L3-Harris Technologies}{\$1,495,048 (total award) \textbar{} \$350,000 (my share, approx.), PI: Marcus Holzinger, CU Boulder (I did not participate in securing this grant, but began work on it later.)}
-
-\mycventry{2021 -- 2022}{CU PI: Full Stack Planning and Control under Uncertainty}{NSF Center for Unmanned Aircraft Systems (C-UAS) Sub-award}{\$130,000 (total award) \textbar{} \$65,000 (my share), Co-PI Ella Atkins, Univ. of Michigan}
-
-\mycventry{2020 -- 2021}{PI: POMDP Algorithms for In-flight Learning in Emergencies}{NSF Center for Unmanned Aircraft Systems (C-UAS) Sub-award}{\$60,000}
-
-\end{funding}
-
-\begin{declined}
-
-\subsection{Declined Proposals}
-
-(I have no proposals currently pending.) \\
-
-\mycventry{2023}{PI: Online POMDP Planning for Active Competence in Autonomous Vehicles}{General Motors}{\$24,466 (total award) \textbar{} \$24,466 (my share) \textbar{} Co-Is: Stefano Bonasera and Daniel Marsillach (General Motors)}
-
-\mycventry{2023}{CU-PI: Draper Scholar Program: Online AUV Task Planning for Persistent Undersea Surveillance}{The Charles Stark Draper Laboratory}{\$500,000 (total award, approx.) \textbar{} \$500,000 (my share, approx.) \textbar{} PI: Michael B. Gratton (Draper)}
-
-\mycventry{2023}{Co-I: MARDET: Multi-Agent Robotic Disaster Exploration and Triage}{Defence Advanced Research Projects Agency}{\$2,249,993 (total award) \textbar{} \$500,000 (my share, approx.) \textbar{} PI: Steve McGuire (University of California, Santa Cruz); Co-Is: Christoffer Heckman and Sean Humbert (CU Boulder); Danielle Caroll, (Orbital Biodesign)}
-
-\mycventry{2022}{Co-I: In the moment (ITM): Aligned Algorithmic Aide (ALAI)}{Defence Advanced Research Projects Agency}{\$6,200,000 (total award) \textbar{} \$450,000 (my share) \textbar{} PI: Brett Israelson (Raytheon); Co-Is: Barclay Brown (Collins Aerospace); Edward Boyer (The Ohio State University); Nisar Ahmed (CU Boulder)}
-
-\mycventry{2021}{PI: CAREER: Active competence through online Bayesian reasoning}{National Science Foundation}{\$599,341 \textbar{} Full title: CAREER: Towards reliable autonomy in open environments: active competence through online Bayesian reasoning}
-
-\mycventry{2021}{Co-I: RACER-Sim}{Defence Advanced Research Projects Agency}{Budget details are controlled unclassified information (CUI) \textbar{} PI: Christoffer Heckman; Co-I: Zachary Manchester (CMU)}
-
-\mycventry{2020}{PI: Hazard mitigation for self-piloted vehicles...}{National Aeronautics and Space Administration}{\$806,411 (total award) \textbar{} \$400,000 (my share, approx.) \textbar{} Full title: Hazard mitigation for self-piloted vehicles through POMDP planning and formal controller synthesis \textbar{} Co-I: Majid Zamani}
-
-\mycventry{2020}{PI: Enabling rapid and flexible medical planning research with POMDPs.jl}{Chan Zuckerberg Initiative}{\$91,053}
-
-\mycventry{2020}{Co-I: AVATAR-ACE (AViator-Agent Trusted AI for Real-time Air Combat Engagements)}{Defence Advanced Research Projects Agency}{\$5,000,000 (total award, approx.)\textbar{} My share: \$660,000 (approx.) \textbar{} PI: Krishna Kalyanam (Palo Alto Research Center); Co-Is: Roni Stern, Shiwali Mohan, Wiktor Piotrowski (PARC); John Boehm (Advanced Strategic Insight); Andrew Van Timmeren (Vechter Technologies); Nisar Ahmed (CU Boulder)}
-
-\end{declined}
-
-% \section{Research Positions}
-% 
-% \mycventry{January 2020 -- Present}{Autonomous Decision and Control Laboratory (ADCL)}{Director}{University of Colorado, Boulder, CO}
-% 
-% \mycventry{October 2018 -- October 2019}{Hybrid Systems Laboratory}{Postdoctoral Research Scholar}{University of California, Berkeley, CA}
-% 
-% \mycventry{2015 -- 2018}{Stanford Intelligent Systems Laboratory (SISL)}{Graduate Research Assistant}{Stanford University, Stanford, CA}
-% 
-% \mycventry{2014 -- 2016}{Autonomous Systems Laboratory (ASL)}{Graduate Research Assistant}{Stanford University, Stanford, CA}
-% 
-% \mycventry{2013 -- 2014}{Hansen Experimental Physics Lab}{Graduate Research Assistant}{Stanford University, Stanford, CA}
-% 
-% \mycventry{2011 -- 2013}{Helicopters and Unmanned Systems Laboratory (HUSL)}{Graduate Research Assistant}{Texas A\&M University, College Station, TX}
-% 
-% \mycventry{Summer 2011}{Air Force Research Lab Summer Faculty Program}{Research Assistant}{Kirtland AFB, Albuquerque, NM}
-
 \section{Invited Talks and Panels}
 
 \newcounter{inum}
-\renewcommand{\theinum}{I\arabic{inum}}
+\renewcommand{\theinum}{T\arabic{inum}}
 \newcommand{\invited}[3]{\refstepcounter{inum}\item[{[\theinum]}] \textbf{#1:} ``#2''. #3}
 
 % \newcounter{invited}
@@ -432,6 +387,7 @@ This grant establishes the IUCRC; sub-awards funded through industry contributio
 
 
 \begin{itemize}[labelwidth=1cm,leftmargin=1cm,itemsep=0.1em]
+    \invited{AI-Transformed Aerospace Research Center, Jeju Island, Korea \textit{(Online)}}{Breaking the curse of dimensionality in POMDPs and games with sampling-based online planning}{2026}
     \invited{Technion -- Israel Institute of Technology \textit{(Online)}}{Breaking the curse of dimensionality in POMDPs and games with sampling-based online planning}{2025}
     \invited{Autonomy Talks Series, Massachusetts Institute of Technology (MIT) \textit{(Online)}}{Breaking the curse of dimensionality in POMDPs with sampling-based online planning} {2024. \url{https://www.youtube.com/watch?v=XDIyX0tanjk}}
     \invited{University of California, San Diego}{Breaking the curse of dimensionality in POMDPs with sampling-based online planning}{2024}
@@ -451,37 +407,109 @@ This grant establishes the IUCRC; sub-awards funded through industry contributio
 \end{itemize}
 
 \section{Other Presentations}
+All conference publications and extended abstracts included associated presentations delivered by my students or me. In addition, I have made several presentations at conferences: \\
+
 {\small
 \cvline{JuliaCon 2021}{``POMDPs.jl and Interactive Assignments in Julia''. 2021}
 \cvline{Julia in Controls Workshop, \textit{ACC, Seattle, WA}}{``POMDPs.jl''. 2017}
 \cvline{Open Source Software for Decision Making (OSS4DM), \textit{Stanford, CA}}{``POMDPs.jl - Challenges and Lessons Learned''. 2017}
 }
 
-\section{Teaching}
-\subsection{At CU Boulder}
-\mycventry{Fa 2022, Sp 2024, Sp 2025}{ASEN 3728/3128 Aircraft Dynamics}{University of Colorado Boulder, typical enrollment: 140}{
-    Required Junior-level course in aircraft dynamics, stability, and control.\\
-    Team taught with Prof.~Eric Frew in 2022.\\
-    Open-source course materials: \url{https://github.com/zsunberg/Aircraft-Dynamics-Materials} \\
-    Nominated by students for the 2025 John and Mercedes Peebles Innovation in Education Award
+\begin{funding}
+\section{Research Funding}
+
+% \small{
+% Funding sources are classified by my role:
+% \begin{itemize}[nosep]
+% \item ``PI'' (\$839k total awards; \$788k my share): I am the sole or lead principal investigator for the entire project;
+% \item ``CU PI'' (\$4.5m total awards; \$1.4m my share): I am the lead investigator at CU, but the overall PI is at another institution;
+% \item ``Co-I'' (\$8.3m total awards; \$1.2m my share) I am a co-investigator, but there is another ranking PI at CU.
+% \end{itemize}
+% The first amount listed is the total award amount; if applicable, the second amount is the share specifically for the ADCL.
+% }
+% \vspace{1em}
+
+\grant{2024 -- 2029}{PI: CAREER: Game-theoretic Online Planning in Partially Observable Domains}{National Science Foundation}{\$596,035}
+
+\grant{2024 -- 2029}{CU PI: DECODE AI: Deception and Counter-Deception in Artificial Intelligence}{Office of Naval Research (via Georgia Institute of Technology)}{\$2,150,000 (total award) \textbar{} \$496,171 (my share); PI: Matthew Hale, Georgia Tech, Co-Is: Ufuk Topcu, UT Austin; Ruimeng Hu, UCSB; the program manager has verbally confirmed an optional extension of \$2,000,000 (total) \textbar{} \$517,829 (my share)}
+
+\grant{2023 -- 2026}{CU PI: Collaborative Research: Alternative Leaf Water \ldots Hot Environments}{National Science Foundation (via UC Berkeley)}{\$99,976 (my share; total award not reported because I did not participate in securing this grant, but was subcontracted to work on it later), PI: Ben Blonder, UC Berkeley \textbar{} Full title: Collaborative Research: Alternative Leaf Water use Strategies in Hot Environments}
+
+\grant{2023 -- 2027}{Co-PI: Multi-Phenomenological, Autonomous \ldots Decision Support}{Air Force Office of Scientific Research}{\$1,799,852 (total award) \textbar{} \$287,704 (my share), PI: Marcus Holzinger, CU Boulder; 
+Co-Is: K. Terry Alfriend (TAMU), Scott Palo, Kyle DeMars (TAMU), John Junkins (TAMU), Karen Feigh (Georgia Tech) \textbar{} 
+Full title: Multi-Phenomenological, Autonomous, and Understandable SDA and XDA Decision Support}
+
+\grant{2022 -- 2027}{PI: CAAMS Industry/Government Member Projects}{NSF Center for Autonomous Air Mobility and Sensing (CAAMS) Industry/Government Members}{\$373,541 (total award) \textbar{} \$280,151 (my share); Projects: Human Centered Autonomy for Dynamic sUAS Target Search Operations (Co-I: Nisar Ahmed, CU Boulder); HIPPO: Human-Informed Planning with Probabilistic Observations}
+
+\grant{2022 -- 2027}{Co-PI: IUCRC Phase I: Center for Autonomous Air Mobility and Sensing (CAAMS)}{National Science Foundation}{\$4,094,779 (total award) \textbar{} \$0 (my direct share - all funds shared for travel and administrative costs), PI: Eric Frew, CU Boulder;
+Co-Is: Nisar Ahmed, Morteza Lahijanian, and Sriram Sankaranarayanan, CU Boulder;
+This grant establishes the IUCRC; projects funded through industry contributions are listed in a single entry above.}
+
+\grant{2022 -- 2026}{Co-PI: Dispersed Autonomy for Marsupial Aerial Robot Teams}{National Science Foundation \textbar{} National Robotics Institute (Collaborative Research)}{\$1,045,429 (total award) \textbar{} \$299,066 (my share), PI: Eric Frew; Co-Is: Brian Argrow, Adam Houston (University of Nebraska, Lincoln)}
+
+\grant{2022 -- 2025}{CU PI: Fast planning under uncertainty with operational and safety guarantees}{NASA Jet Propulsion Laboratory SURP}{\$180,000 (total award, three annual awards of \$60,000) \textbar{} \$150,000 (my share, \$50,000 per year), PI: Federico Rossi, JPL; Co-I: Morteza Lahijanian, CU Boulder}
+
+\grant{2021 -- 2023}{CU PI: Elektra: Naval Defensive Resource Allocation through POMDP Optimization}{Office of Naval Research (via Johns Hopkins University Applied Physics Lab)}{\$169,805 \textbar{} Subcontract on larger award of unknown total amount}
+
+\grant{2020 -- 2024}{Co-I: L3Harris Modern Analytics for Mission Applications (LMA2)}{L3-Harris Technologies}{\$190,104 (my share; total award not reported because I did not participate in securing this grant, but began work on it later), PI: Marcus Holzinger, CU Boulder}
+
+\grant{2020 -- 2022}{PI: C-UAS Industry/Government Member Projects}{NSF Center for Unmanned Aircraft Systems (C-UAS) Industry/Government Members}{\$105,059 (total award) \textbar{} \$105,059 (my share); C-UAS was the IUCRC that preceded CAAMS; Projects: POMDP Algorithms for In-flight Learning in Emergencies; Full Stack Planning and Control under Uncertainty (Co-PI: Ella Atkins, Univ. of Michigan)}
+
+\end{funding}
+
+
+
+\section{Open Source Software} \label{sec:software}
+
+\mycventry{2015 -- present}{POMDPs.jl}{\normalfont{\url{https://github.com/JuliaPOMDP/POMDPs.jl}}}{
+    Interface for defining continuous and discrete, fully and partially observable Markov decision processes along with a suite of state-of-the art solvers written in Julia and C++ \mycite{egorov2017pomdps}. 33 direct package contributors, 44 dependent packages, 760 GitHub stars, 350 monthly downloads according to \url{juliahub.com}.
 }
 
-\mycventry{Sp 2020--Sp 2026}{ASEN 5264 Decision Making under Uncertainty}{University of Colorado Boulder, typical enrollment: 30-60}{
+\mycventry{2025 -- present}{Decisions.jl}{\normalfont{\url{https://github.com/JuliaDecisionMaking/Decisions.jl}}}{
+    Ecosystem for expressing many types of decision problems, from Markov decision process to games using the dynamic decision network formalism.
+}
+
+\mycventry{2025 -- present}{satisfaculty}{\normalfont{\url{https://www.satisfaculty.com}}}{
+    Python package for optimizing teaching schedules using integer linear programming. Used to create Smead AES Fall 2026 schedule.
+}
+
+\mycventry{2020}{ProjectAssigner.jl}{\normalfont{\url{https://github.com/zsunberg/ProjectAssigner.jl}}}{
+    Software for optimally assigning student teams to projects based on preferences, friend groups, and skills~\mycite{sunberg2021fair}. Used to assign senior project groups in the AES department from 2020 to 2024.
+}
+
+
+
+\section{Teaching}
+\subsection{At CU Boulder}
+
+\mycventry{1x, Fa 26}{ASEN 3502 Aerospace Computational Methods}{University of Colorado Boulder, enrollment: 110}{
+    New junior-level course on numerical methods and computation.\\
+    Open-source materials: \url{https://asen3502.com}
+}
+
+\mycventry{7x, Sp 20--Sp 26}{ASEN 5264 Decision Making under Uncertainty}{University of Colorado Boulder, typical enrollment: 30-60}{
     New entry-level graduate course about decision making under uncertainty created by me.\\
     Open-source course materials: \url{https://github.com/zsunberg/CU-DMU-Materials}\\
     Open-source companion software package: \url{https://github.com/zsunberg/DMUStudent.jl}
 }
 
-\mycventry{Fa 2025}{ASEN 6519: Optimization: Applications and Algorithms}{University of Colorado Boulder, typical enrollment: 10-15}{
+\mycventry{3x, Fa 22, Sp 24, Sp 25}{ASEN 3728/3128 Aircraft Dynamics}{University of Colorado Boulder, typical enrollment: 140}{
+    Required junior-level course in aircraft dynamics, stability, and control.\\
+    Team taught (I taught second half of course) with Prof.~Eric Frew in 2022.\\
+    Open-source course materials: \url{https://github.com/zsunberg/Aircraft-Dynamics-Materials} \\
+    Nominated by students for the 2025 John and Mercedes Peebles Innovation in Education Award
+}
+
+\mycventry{1x, Fa 24}{ASEN 6519: Optimization: Applications and Algorithms}{University of Colorado Boulder, typical enrollment: 10-15}{
     New advanced graduate course that surveys optimization techniques created by me. \\
     Open-source course materials: \url{https://github.com/zsunberg/CU-Optimization-Materials}
 }
 
-\mycventry{Fa 2021, Fa 2023, Fa 2025}{ASEN 6519 Advanced Survey of Sequential Decision Making}{University of Colorado Boulder, typical enrollment: 10-15}{
+\mycventry{3x, Fa 21, Fa 23, Fa 25}{ASEN 6519 Advanced Survey of Sequential Decision Making}{University of Colorado Boulder, typical enrollment: 10-15}{
     New advanced graduate course that surveys recent advances in decision making under uncertainty created by me. 
 }
 
-\mycventry{Fa 2020-Sp 2021}{ASEN 4018/4028 Senior Design Project}{University of Colorado Boulder, typical enrollment: 250-300, team size: 9-12}{
+\mycventry{1x, Fa 20-Sp 21}{ASEN 4018/4028 Senior Design Project}{University of Colorado Boulder, typical enrollment: 250-300, team size: 9-12}{
     Capstone senior design course. I mentored two teams and created new optimization-based approach (see Open Source Software) for fairly creating teams based on student preferences~\mycite{sunberg2021fair}.
 }
 
@@ -505,27 +533,29 @@ Developed and taught a 5 lecture course about decision making under uncertainty 
 \mycventry{2024 -- 2025}{Ofer Dagan}{Founding Machine Learning Engineer, Eiro Inc.}{}
 
 \subsection{Graduated Ph.D. Thesis Advisees}
-\mycventry{2020 -- 2025}{Qi Heng Ho {\normalfont(Co-advised with Morteza Lahijanian)}}{Assistant Professor, Virginia Tech}{}
-\mycventry{2020 -- 2023}{Hyun Jae (Michael) Lim {\normalfont (Co-advised with Claire Tomlin at U.C. Berkeley)}}{AI Scientist, C3.ai}{}
+\mycventry{2020 -- 2025}{Qi Heng Ho {\normalfont(Equally co-advised with Morteza Lahijanian)}}{Assistant Professor, Virginia Tech}{}
+\mycventry{2020 -- 2023}{Hyun Jae (Michael) Lim {\normalfont (U.C. Berkeley student equally co-advised with Claire Tomlin)}}{AI Scientist, C3.ai}{}
 
 \subsection{Current Ph.D. Thesis Advisees}
-\mycvitem{Fall 2020 -- Present}{Tyler Becker {\normalfont(Comprehensive exam spring 2026)}}
-\mycvitem{Fall 2020 -- Present}{Ben Kraske {\normalfont(Comprehensive exams spring 2026, Received NSF GRFP)}}
-\mycvitem{Fall 2021 -- Present}{Zakariya Laouar {\normalfont(Prelim exam fall 2022)}}
-\mycvitem{Fall 2020 (Started as MS) -- Present}{Himanshu Gupta {\normalfont(Prelim exam fall 2023)}}
-\mycvitem{Fall 2024 -- Present}{Lisa Ventura {\normalfont(Prelim exam fall 2025)}}
-\mycvitem{Fall 2024 -- Present}{Mark Boyer {\normalfont(Prelim exam fall 2025)}}
-\mycvitem{Spring 2026 -- Present}{Mel Krusniak}
+\mycventry{Fall 2020 -- Present}{Tyler Becker}{Comprehensive exam spring 2026}{}
+\mycventry{Fall 2020 -- Present}{Ben Kraske}{Comprehensive exam spring 2026, Received NSF GRFP}{}
+\mycventry{Fall 2021 -- Present}{Zakariya Laouar}{Prelim exam fall 2022}{}
+\mycventry{Fall 2020 (Started as MS) -- Present}{Himanshu Gupta}{Co-advised with Bradley Hayes; Prelim exam fall 2023}{}
+\mycventry{Fall 2024 -- Present}{Lisa Ventura}{Equally co-advised with Allison Hayman; Comprehensive exam summer 2026}{}
+\mycventry{Fall 2024 -- Present}{Mark Boyer}{Equally co-advised with Torin Clark; Comprehensive exam summer 2026}{}
+\mycventry{Spring 2026 -- Present}{Mel Krusniak}{}{}
+\mycventry{Spring 2026 -- Present}{Max Conway}{Co-advised with Nikolaus Correll}{}
+\mycventry{Fall 2026 -- Present}{Ben Falco}{}{}
 
 \subsection{Graduated M.S. Thesis Advisees}
 \mycventry{Spring 2022 -- Fall 2022}{William Pope}{U.S. Space Force Officer}{}
 
 \subsection{Independent Study Advisees}
-\mycvitem{2023 -- 2024}{Austin Monell}
-\mycvitem{Fall 2020 -- Summer 2022}{Johnathan Tucker {\normalfont(Received NSF GRFP under my direction)}}
-\mycvitem{Spring 2020}{Saurabh Mishra}
+\mycvitem{2023 -- 2024}{Austin Monell {\normalfont(Undergraduate)}}
+\mycvitem{2020 -- 2022}{Johnathan Tucker {\normalfont(Undergraduate, Received NSF GRFP under my direction)}}
+\mycvitem{Spring 2020}{Saurabh Mishra {\normalfont(MS)}}
 
-\begin{minipage}{\textwidth}
+\begin{keeptogether}
 \subsection{Ph.D. Comprehensive Exam and Defense Committees}
 \begin{multicols}{2}
     \small
@@ -553,10 +583,11 @@ Developed and taught a 5 lecture course about decision making under uncertainty 
     Michael Moncton \\
     Matt Budd (University of Oxford)
 \end{multicols}
-\end{minipage}\\
-\\
+\end{keeptogether}
 
+\begin{keeptogether}
 \subsection{M.S. Thesis Committees}
+
 \begin{multicols}{2}
     \small
     Lasse Peters (TU Hamburg)\\
@@ -566,23 +597,27 @@ Developed and taught a 5 lecture course about decision making under uncertainty 
     Jamison Mcginley\\
     Rio McMahon\\
     Eli Kravitz\\
-    Abdoulaye Diallo
+    Abdoulaye Diallo\\
+    Sweta Alla
 \end{multicols}
+\end{keeptogether}
 
 \section{Service}
 
-\mycvitem{2024--present}{Co-Organizer of \emph{Faculty Sanity} University-Wide Happy Hour}
-\mycvitem{2024--present}{Undergraduate Curriculum Committee}
+\mycvitem{2023--present}{Undergraduate Operations Committee}{\small Optimized undergraduate teaching assignments and course scheduling for the department.}\\
 \mycvitem{2023--present}{Onboarding mentor for new faculty member}
-\mycvitem{2023--present}{Undergraduate Operations Committee}{\small Optimized undergraduate teaching assignments for course scheduling for the department.}\\
+\mycvitem{2024--2026}{Co-Organizer of \emph{Faculty Sanity} university-wide happy hour}
+\mycvitem{2025--2026}{Undergraduate Curriculum Committee}
+% \mycventry{2023--present}{Undergraduate Operations Committee}{}{Optimized undergraduate teaching assignments and course scheduling for the department.}
 \mycvitem{2023--2025}{Autonomous Systems Faculty Search Committee}
 \mycventry{2020--2023}{Graduate Program Committee}{Autonomous Systems Lead}{Served on Preliminary Exam Subcommittee, Revised MS Admissions Criteria}
 
 \section{Outreach and Inclusion}
 
+\mycvitem{2026}{Future Leaders in Aerospace Symposium panelist}
 \mycvitem{2021, 2022, 2025}{Speaker for Tuskegee Airmen outreach event at CU}
-\mycvitem{2023}{Smead aerospace career panelist}
-\mycvitem{2022}{Rising Stars in Aerospace organizing committee member}
+\mycvitem{2023}{Participant in Smead Aerospace Career Panel (exposing students to different career paths)}
+\mycvitem{2022}{Rising Stars in Aerospace Symposium organizing committee member}
 \mycvitem{2021}{Invited Speaker for AIAA Movie Night \& Technical Discussion: 2001: A Space Odyssey}
 
 \section{Conference and Workshop Organization}
@@ -593,15 +628,15 @@ Developed and taught a 5 lecture course about decision making under uncertainty 
 
 \section{Academic Peer Review and Editing}
 
-\mycvitem{2025 -- 2026}{Area chair for Robotics: Science and Systems (RSS) Conference}
-\mycvitem{2020 -- 2022}{Guest editor for the AIAA Journal of Aerospace Information Systems}
-
+\mycvitem{2025 -- 2026}{Area Chair for Robotics: Science and Systems (RSS) Conference}
+\mycventry{2020 -- 2022}{Guest Editor for the AIAA Journal of Aerospace Information Systems}{Co-edited the Virtual Collection on Machine Learning in Aerospace Systems, published in 2023.}{\url{https://arc.aiaa.org/toc/jais/Virtual+Collection/2}}
+\vspace{2ex}
 \cvline{Reviewer}{I have reviewed manuscripts for the following journals and conferences:}
 \vspace{-2ex}
 \begin{multicols}{2}
 \small
 AAAI Conference on Artificial Intelligence\\
-ACM Transactions on Mathematical Software
+ACM Transactions on Mathematical Software\\
 AIAA Journal of Guidance, Control, and Dynamics\\
 AIAA Journal of Aerospace Information Systems\\
 American Control Conference (ACC)\\
@@ -612,6 +647,7 @@ Artificial Intelligence\\
 Journal of Artificial Intelligence Research\\
 Field Robotics\\
 IEEE Conference on Decision and Control (CDC)\\
+IEEE Control Systems Letters (L-CSS)\\
 IEEE Intl. Conf. on Robotics and Automation (ICRA)\\
 IEEE Intl. Conf. on Intelligent Robots and Systems (IROS)\\
 IEEE Robotics and Automation Letters\\
